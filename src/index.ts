@@ -43,6 +43,9 @@ export { TelosManager } from './telos.ts';
 export { SkillManager } from './skill.ts';
 export { ContextBuilder } from './context-builder.ts';
 export type { AssembledContext } from './context-builder.ts';
+export { ToolRuntime, OpenAIInferenceAdapter } from './tool-runtime.ts';
+export type { InferenceAdapter, InferenceOptions, InferenceResult, ToolDefinition, ToolContext, ToolOutput } from './tool-runtime.ts';
+export { createMCPServer, startMCPStdio } from './mcp-server.ts';
 
 // ─── Quick Start Helper ────────────────────────────────────────────────
 
