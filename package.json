@@ -1,0 +1,18 @@
+{
+  "name": "pai-universal",
+  "version": "0.1.0",
+  "description": "Universal Personal AI Infrastructure — a framework any AI agent can use",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "build": "bun build src/index.ts --outdir=dist --target=bun",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": ["pai", "ai", "agent", "life-os", "framework"],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/bun": "^1.3.14",
+    "typescript": "^6.0.3"
+  }
+}

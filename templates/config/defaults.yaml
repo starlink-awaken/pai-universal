@@ -1,0 +1,29 @@
+# PAI Default Configuration
+
+# Core paths
+data_dir: ./data
+memory_dir: ./data/memory
+identity_dir: ./data/identity
+telos_dir: ./data/telos
+skills_dir: ./data/skills
+algorithm_dir: ./data/algorithm
+
+# Algorithm defaults
+algorithm_version: "6.3.0"
+default_mode: native
+default_tier: E1
+
+# Memory settings
+max_work_entries: 100
+max_learning_entries: 500
+max_knowledge_entries: 0  # unlimited
+
+# Context assembly
+include_identity: true
+include_telos: true
+include_memory_summary: true
+include_algorithm_state: true
+max_memory_preview: 10
+
+# Adapter settings (overridden by plugins)
+adapter: auto
