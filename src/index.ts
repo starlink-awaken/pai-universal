@@ -46,6 +46,10 @@ export type { AssembledContext } from './context-builder.ts';
 export { ToolRuntime, OpenAIInferenceAdapter } from './tool-runtime.ts';
 export type { InferenceAdapter, InferenceOptions, InferenceResult, ToolDefinition, ToolContext, ToolOutput } from './tool-runtime.ts';
 export { createMCPServer, startMCPStdio } from './mcp-server.ts';
+export { generateInstructions, getInstructionFilename } from './instruction-generator.ts';
+export type { InstructionTarget, InstructionConfig } from './instruction-generator.ts';
+export { AgentLoop } from './agent-loop.ts';
+export type { AgentLoopOptions } from './agent-loop.ts';
 
 // ─── Quick Start Helper ────────────────────────────────────────────────
 

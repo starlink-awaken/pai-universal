@@ -2,22 +2,27 @@
  * PAI Universal — CLI Entry Point
  *
  * Usage:
- *   bun run src/cli.ts mcp                    # Start MCP server (stdio)
- *   bun run src/cli.ts context                 # Print assembled context
- *   bun run src/cli.ts skills                  # List available skills
- *   bun run src/cli.ts memory search <query>   # Search memory
- *   bun run src/cli.ts telos                   # Show telos summary
- *   bun run src/cli.ts init <path>             # Initialize a workspace
+ *   bun run src/cli.ts mcp                        # Start MCP server (stdio)
+ *   bun run src/cli.ts init <path>                # Initialize a workspace
+ *   bun run src/cli.ts setup <target>             # Generate instruction file for target client
+ *   bun run src/cli.ts agent "task description"   # Run Agent Loop (standalone)
+ *   bun run src/cli.ts context                    # Print assembled context
+ *   bun run src/cli.ts skills                     # List available skills
+ *   bun run src/cli.ts memory search <query>      # Search memory
+ *   bun run src/cli.ts telos                      # Show telos summary
+ *   bun run src/cli.ts tools                      # List registered tools
  */
 
 import { resolve } from 'path';
-import type { PAIContext, PAIPlugin } from './types.ts';
+import type { PAIContext, PAIPlugin, EffortTier } from './types.ts';
 import { createPAI } from './index.ts';
 import { ToolRuntime, OpenAIInferenceAdapter } from './tool-runtime.ts';
 import { startMCPStdio } from './mcp-server.ts';
 import { BasePAIAdapter } from './adapter.ts';
+import { generateInstructions, getInstructionFilename, type InstructionTarget } from './instruction-generator.ts';
+import { AgentLoop } from './agent-loop.ts';
 
-// ─── Built-in Standalone Adapter (no platform dependency) ──────────────
+// ─── Built-in Standalone Adapter ───────────────────────────────────
 
 class StandaloneAdapter extends BasePAIAdapter {
   readonly name = 'standalone';
@@ -34,7 +39,7 @@ const standalonePlugin: PAIPlugin = {
   },
 };
 
-// ─── CLI ───────────────────────────────────────────────────────────────
+// ─── CLI ───────────────────────────────────────────────────────────
 
 async function main() {
   const args = process.argv.slice(2);
@@ -45,20 +50,24 @@ async function main() {
 PAI Universal CLI
 
 Commands:
-  mcp                  Start MCP server (stdio transport)
-  init <path>          Initialize a new workspace
-  context              Print assembled context
-  skills               List available skills
-  telos                Show telos summary
-  memory search <q>    Search memory
-  tools                List registered tools
+  init <path>              Initialize a new workspace
+  setup <target>           Generate instruction file (claude-code|cursor|gemini|windsurf|copilot|generic)
+  mcp                      Start MCP server (stdio transport)
+  agent "task"             Run Agent Loop — standalone Algorithm execution
+  context                  Print assembled context
+  skills                   List available skills
+  telos                    Show telos summary
+  memory search <q>        Search memory
+  tools                    List registered tools
 
 Options:
   --workdir <path>     Workspace directory (default: ./workspace)
-  --pai-dir <path>     PAI data directory (default: ./data)
-  --api-key <key>      OpenAI-compatible API key
+  --pai-dir <path>     PAI data directory (default: {workdir}/data)
+  --api-key <key>      OpenAI-compatible API key (or OPENAI_API_KEY env)
   --api-base <url>     API base URL (default: https://api.openai.com)
   --model <name>       Default model (default: gpt-4o)
+  --tier <E1-E5>       Effort tier for agent (default: E2)
+  --approve            Auto-approve plan in agent mode
 `);
     return;
   }
@@ -69,6 +78,7 @@ Options:
   const apiKey = getOpt(args, '--api-key') ?? process.env.OPENAI_API_KEY ?? '';
   const apiBase = getOpt(args, '--api-base') ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com';
   const model = getOpt(args, '--model') ?? 'gpt-4o';
+  const tier = (getOpt(args, '--tier') ?? 'E2') as EffortTier;
 
   const core = await createPAI(standalonePlugin, workDir);
   const inference = new OpenAIInferenceAdapter(apiBase, apiKey, model);
@@ -93,11 +103,15 @@ Options:
   try { context.memory = await core.memory.loadAll(); } catch { /* */ }
 
   switch (command) {
+    // ─── MCP Server ─────────────────────────────────────────────
+
     case 'mcp': {
       console.error('Starting PAI Universal MCP server (stdio)...');
       await startMCPStdio({ core, toolRuntime, context });
       break;
     }
+
+    // ─── Init Workspace ─────────────────────────────────────────
 
     case 'init': {
       const targetPath = resolve(args[1] ?? './my-pai-workspace');
@@ -111,15 +125,114 @@ Options:
       for (const d of dirs) {
         await mkdir(`${targetPath}/${d}`, { recursive: true });
       }
-      // Copy templates
       const srcBase = resolve(import.meta.dir, '..', 'templates');
       const { cp } = await import('fs/promises');
       try { await cp(`${srcBase}/identity`, `${targetPath}/data/identity`, { recursive: true }); } catch { /* */ }
       try { await cp(`${srcBase}/telos`, `${targetPath}/data/telos`, { recursive: true }); } catch { /* */ }
       try { await cp(`${srcBase}/algorithm`, `${targetPath}/data/algorithm`, { recursive: true }); } catch { /* */ }
-      console.log('Done. Edit the files in data/identity/ and data/telos/ to personalize.');
+      console.log('Done. Edit files in data/identity/ and data/telos/ to personalize.');
       break;
     }
+
+    // ─── Setup (Generate Instruction Files) ─────────────────────
+
+    case 'setup': {
+      const target = (args[1] ?? 'claude-code') as InstructionTarget;
+      const validTargets: InstructionTarget[] = ['claude-code', 'cursor', 'gemini', 'windsurf', 'copilot', 'generic'];
+      if (!validTargets.includes(target)) {
+        console.error(`Invalid target: ${target}. Valid: ${validTargets.join(', ')}`);
+        process.exit(1);
+      }
+
+      const mcpCmd = `bun run ${resolve(import.meta.dir, '..', 'src/cli.ts')} mcp --workdir ${workDir}`;
+      const instructions = generateInstructions({
+        target,
+        principal: context.identity.principal,
+        da: context.identity.da,
+        telos: context.telos,
+        workDir,
+        mcpCommand: mcpCmd,
+      });
+
+      const filename = getInstructionFilename(target);
+      const outPath = resolve(workDir, filename);
+      const { writeFile } = await import('fs/promises');
+      await writeFile(outPath, instructions, 'utf-8');
+
+      console.log(`Generated ${filename} for ${target}`);
+      console.log(`  Path: ${outPath}`);
+      console.log(`  Size: ${instructions.length} chars`);
+
+      if (target === 'claude-code') {
+        console.log(`\nTo use with Claude Code:`);
+        console.log(`  1. Copy ${filename} to your project root as CLAUDE.md`);
+        console.log(`  2. Add MCP server config to .claude/settings.json:`);
+        console.log(`     { "mcpServers": { "pai": { "command": "bun", "args": ["run", "${resolve(import.meta.dir, 'cli.ts')}", "mcp", "--workdir", "${workDir}"] } } }`);
+      } else if (target === 'cursor') {
+        console.log(`\nTo use with Cursor:`);
+        console.log(`  1. Copy ${filename} to your project root as .cursorrules`);
+        console.log(`  2. Add MCP server in Cursor Settings → MCP`);
+      } else if (target === 'gemini') {
+        console.log(`\nTo use with Gemini CLI:`);
+        console.log(`  1. Copy ${filename} to your project root as GEMINI.md`);
+        console.log(`  2. Configure MCP server in Gemini settings`);
+      }
+      break;
+    }
+
+    // ─── Agent Loop ─────────────────────────────────────────────
+
+    case 'agent': {
+      const task = args.slice(1).find(a => !a.startsWith('--'));
+      if (!task) {
+        console.error('Usage: bun run src/cli.ts agent "task description" [--tier E3] [--approve]');
+        process.exit(1);
+      }
+
+      if (!apiKey) {
+        console.error('API key required. Set OPENAI_API_KEY or use --api-key.');
+        process.exit(1);
+      }
+
+      if (args.includes('--approve')) {
+        process.env.PAI_AUTO_APPROVE = 'true';
+      }
+
+      console.log(`Starting Agent Loop...`);
+      console.log(`  Task: ${task}`);
+      console.log(`  Tier: ${tier}`);
+      console.log(`  Model: ${model}`);
+      console.log('');
+
+      const agent = new AgentLoop({
+        core,
+        inference,
+        context,
+        task,
+        tier,
+        onPhaseChange: (phase, output) => {
+          if (output) return; // only log phase transitions without output
+          const phaseEmoji: Record<string, string> = {
+            observe: '👀', think: '🧠', plan: '📋', build: '🔧',
+            execute: '⚡', verify: '✅', learn: '📚',
+          };
+          console.log(`\n${phaseEmoji[phase] ?? '→'} Phase: ${phase.toUpperCase()}`);
+        },
+        onToolCall: (tool, input) => {
+          const detail = JSON.stringify(input).slice(0, 80);
+          console.log(`  🔧 ${tool}: ${detail}`);
+        },
+      });
+
+      const result = await agent.run();
+      console.log('\n═══════════════════════════════════');
+      console.log('## Result');
+      console.log('═══════════════════════════════════\n');
+      console.log(result);
+      break;
+    }
+
+    // ─── Context ────────────────────────────────────────────────
 
     case 'context': {
       const assembled = core.context.build(context);
